@@ -786,6 +786,9 @@
     <atmosphere type='adiabatic'/>
 
 
-    <include><uri>model://props/lunar_rock</uri><name>mouse_placed_lunar_rock_1</name><pose>15.949189 -10.735563 1.214631 0 0 0</pose></include>
+    <model name="mouse_placed_lunar_rock_1"><static>true</static><link name="rock">
+<collision name="collision"><geometry><mesh><uri>model://props/lunar_rock/meshes/rock.dae</uri><scale>2.7 2.7 2.7</scale></mesh></geometry></collision>
+<visual name="visual"><geometry><mesh><uri>model://props/lunar_rock/meshes/rock.dae</uri><scale>2.7 2.7 2.7</scale></mesh></geometry><material><ambient>0.80 0.80 0.80 1</ambient><diffuse>1.0 1.0 1.0 1</diffuse><specular>0 0 0 1</specular><pbr><metal><albedo_map>model://props/falling_rock3/materials/textures/FallingRocks_Albedo.jpg</albedo_map><normal_map>model://props/falling_rock3/materials/textures/FallingRocks_Normal.jpg</normal_map><roughness_map>model://props/falling_rock3/materials/textures/FallingRocks_Roughness.jpg</roughness_map><roughness>1.0</roughness><metalness>0.0</metalness></metal></pbr></material></visual>
+</link><pose>15.949189 -10.735563 1.214631 0 0 0</pose></model>
   </world>
 </sdf>

@@ -166,6 +166,8 @@ class DistributedRunner:
         self.is_real_robot_ready = False
         
         self.episode_done_handled = False
+        self.pending_episode_reset_reason = None
+        self.episode_reset_retry_at = 0.0
         
         # ============================================================
         # Edge State/Action Initialization
@@ -518,6 +520,11 @@ class DistributedRunner:
            Also update episode statistics (interaction-level, not learning)
         """
 
+        # A failed environment reset must finish before collecting a new episode.
+        if self.pending_episode_reset_reason is not None:
+            self._check_episode_done(msg.done, self.episode_manager.episode_mode)
+            return
+
         # Reset handling
         if self.reset_manager.is_resetting:
             self.node.get_logger().info('⏸️  Skipping transition during reset')
@@ -606,6 +613,20 @@ class DistributedRunner:
 
     def _check_episode_done(self, done: bool, ep_mode: DRLMode) -> None:
         """Handle terminal transitions once, including SHIELDING teacher actions."""
+        if self.pending_episode_reset_reason is not None:
+            if self.reset_manager.is_resetting or time.monotonic() < self.episode_reset_retry_at:
+                return
+            success, message = self.reset_manager.call_reset_service(
+                self.pending_episode_reset_reason
+            )
+            if success:
+                self.pending_episode_reset_reason = None
+                self.node.get_logger().info(f'Reset retry completed: {message}')
+            else:
+                self.episode_reset_retry_at = time.monotonic() + 5.0
+                self.node.get_logger().error(f'Reset retry failed; retrying in 5s: {message}')
+            return
+
         episode_done = done or self.episode_manager.is_episode_done
         if not episode_done:
             self.episode_done_handled = False
@@ -619,11 +640,15 @@ class DistributedRunner:
             ResetReason.TIMEOUT if self.episode_manager.is_episode_done
             else ResetReason.TASK_DONE
         )
-        self._handle_episode_done(
+        reset_success = self._handle_episode_done(
             success=(done and reason == ResetReason.TASK_DONE),
             reason=reason,
             ep_mode=ep_mode,
         )
+        if not reset_success and not self.is_real_robot:
+            # Retry only the environment reset: episode statistics were already saved.
+            self.pending_episode_reset_reason = reason
+            self.episode_reset_retry_at = time.monotonic() + 5.0
 
     # ==================== Action Loop ====================
     def compute_output_action(self, mode: DRLMode) -> Tuple[torch.Tensor, torch.Tensor]:

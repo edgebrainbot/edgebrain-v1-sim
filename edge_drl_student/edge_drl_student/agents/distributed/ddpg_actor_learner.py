@@ -210,8 +210,8 @@ class DDPGActorLearner(ActorLearner):
     def __repr__(self) -> str:
         """String representation"""
         # Extract key parameters from agent_kwargs
-        actor_lr = self.agent_kwargs.get('actor_lr', 1e-6) 
-        # actor_lr = self.agent_kwargs.get('actor_lr', 5e-7) 
+        # actor_lr = self.agent_kwargs.get('actor_lr', 1e-6) 
+        actor_lr = self.agent_kwargs.get('actor_lr', 5e-7) 
         critic_lr = self.agent_kwargs.get('critic_lr', 1e-5)
         # critic_lr = self.agent_kwargs.get('critic_lr', 1e-5)
         gamma = self.agent_kwargs.get('gamma', 0.95)

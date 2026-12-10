@@ -31,7 +31,7 @@ class DDPGAgent(OffPolicyAgent):
                  use_adaptive_lr: bool = False,
                  actor_decay_gamma: float = 0.99995,
                  critic_decay_gamma: float = 0.9999,
-                 actor_lr=1e-6,
+                 actor_lr=5e-7,
                  critic_lr=1e-5,
                  gamma=0.95,
                  tau=0.005,

@@ -75,7 +75,7 @@ controller_interface::CallbackReturn SwerveDriveController::on_init() {
     alpha_left_  = auto_declare<double>("alpha.left", 0.0);
     alpha_right_ = auto_declare<double>("alpha.right", 0.0);
 
-    const auto vx_limit = auto_declare<std::vector<double>>("cmd_vel_limit.vx_limit", {-0.3, 0.3});
+    const auto vx_limit = auto_declare<std::vector<double>>("cmd_vel_limit.vx_limit", { 0.0, 1.0});
     const auto vy_limit = auto_declare<std::vector<double>>("cmd_vel_limit.vy_limit", {-0.3, 0.3});
     const auto wz_limit = auto_declare<std::vector<double>>("cmd_vel_limit.wz_limit", {-0.5, 0.5});
 

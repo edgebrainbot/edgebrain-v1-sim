@@ -25,12 +25,16 @@ class ACTRCognitiveSampler(BaseSampler):
                  obs_weight: float = 0.9,
                  action_weight: float = 0.1,
                  family_criteria: float = 0.15,        # default 0.5
-                 family_number: int = 50,             # default 55
-                 memory_decay_factor: float = -0.5,   # default -0.5
+                 family_number: int = 55,              # default 55
+                 memory_decay_factor: float = -0.01,   # default -0.5
                  fr_weight: float = 0.0,
                  sm_weight: float = 1.0,
                  critic_weight: float = 1.0, 
                  blending_size: int = 5,  #good: 10, 20
+                #  xi_candidates: tuple = (0, 0.2, 0.4, 0.6, 0.8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10),
+                #  xi_candidates: tuple = (0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0),
+                 xi_candidates: tuple = (0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0),
+                 adaptive_xi: bool = True,
                  device: str = "cpu"):
         
         self.replay_buf = replay_buf
@@ -46,9 +50,33 @@ class ACTRCognitiveSampler(BaseSampler):
         self.fr_weight = fr_weight         # frequency + recency weight
         self.sm_weight = sm_weight         # similarity weight
         self.critic_weight = critic_weight # per weight
-        
+        self.adaptive_xi = adaptive_xi
+
+        candidate_weights = torch.as_tensor(
+            xi_candidates,
+            dtype=torch.float32,
+            device=device,
+        )
+        if candidate_weights.numel() == 0:
+            raise ValueError("xi_candidates must be nonempty.")
+        if not torch.isfinite(candidate_weights).all():
+            raise ValueError("xi_candidates must contain only finite values.")
+        self.xi_candidates = candidate_weights
+
+        self.last_xi = candidate_weights[0].detach().clone()
+        self.last_mean_similarity = None
+        self.last_mean_temporal_penalty = None
+        self.last_objective = None
+        self.last_candidate_objectives = None
+        self.last_candidate_similarities = None
+        self.last_candidate_temporal_penalties = None
+        self.last_candidate_temporal_penalties = None
+        self.last_pareto_mask = None
+        self.last_normalized_similarity_error = None
+        self.last_normalized_temporal_error = None
+         
         self.device = device
-        
+
         # for per 
         self.critic_scores = torch.zeros(
             self.replay_buf.buffer_size,
@@ -60,6 +88,118 @@ class ACTRCognitiveSampler(BaseSampler):
 
 
         self._last_time = time.time()
+
+    @torch.no_grad()
+    def select_adaptive_batch(
+        self,
+        similarity: torch.Tensor,
+        fr_activation: torch.Tensor,
+        temporal_penalty: torch.Tensor,
+        batch_size: int,
+    ) -> torch.Tensor:
+        """Select the top-L batch using Corollary 3.1's adaptive-xi rule."""
+        n = similarity.numel()
+        if fr_activation.shape != similarity.shape:
+            raise ValueError("fr_activation must have the same shape as similarity")
+        if temporal_penalty.shape != similarity.shape:
+            raise ValueError("temporal_penalty must have the same shape as similarity")
+        if not 1 <= batch_size <= n:
+            raise ValueError("batch_size must be between 1 and the replay size")
+
+        candidate_similarity = self.xi_candidates[:, None] * similarity[None, :]
+        ranks = candidate_similarity + fr_activation[None, :]
+        candidate_batches = torch.topk(ranks, k=batch_size, dim=1, sorted=False).indices
+
+        mean_similarity = similarity[candidate_batches].mean(dim=1)
+        mean_temporal_penalty = temporal_penalty[candidate_batches].mean(dim=1)
+
+        # Algorithm 2: exclude candidates dominated in (s, q).
+        tolerance = 1e-8
+        dominated = torch.zeros(
+            mean_similarity.numel(),
+            dtype=torch.bool,
+            device=self.device,
+        )
+        for candidate_index in range(mean_similarity.numel()):
+            has_better_similarity = (
+                mean_similarity >= mean_similarity[candidate_index] - tolerance
+            )
+            has_better_temporal_penalty = (
+                mean_temporal_penalty <= mean_temporal_penalty[candidate_index] + tolerance
+            )
+            is_strictly_better = (
+                (mean_similarity > mean_similarity[candidate_index] + tolerance)
+                | (mean_temporal_penalty < mean_temporal_penalty[candidate_index] - tolerance)
+            )
+            dominated[candidate_index] = (
+                has_better_similarity
+                & has_better_temporal_penalty
+                & is_strictly_better
+            ).any()
+
+        pareto_mask = ~dominated
+
+        s_denominator = mean_similarity.max() - mean_similarity.min()
+        if s_denominator > tolerance:
+            normalized_similarity_error = (
+                mean_similarity.max() - mean_similarity
+            ) / s_denominator
+        else:
+            normalized_similarity_error = torch.zeros_like(mean_similarity)
+
+        q_denominator = mean_temporal_penalty.max() - mean_temporal_penalty.min()
+        if q_denominator > tolerance:
+            normalized_temporal_error = (
+                mean_temporal_penalty - mean_temporal_penalty.min()
+            ) / q_denominator
+        else:
+            normalized_temporal_error = torch.zeros_like(mean_temporal_penalty)
+
+        minimax_error = torch.maximum(
+            normalized_similarity_error,
+            normalized_temporal_error,
+        )
+
+        pareto_indices = torch.where(pareto_mask)[0]
+        best_pareto_position = minimax_error[pareto_indices].argmin()
+        best = pareto_indices[best_pareto_position]
+
+        self.last_xi = self.xi_candidates[best].detach().clone()
+        self.last_mean_similarity = mean_similarity[best].detach().clone()
+        self.last_mean_temporal_penalty = mean_temporal_penalty[best].detach().clone()
+        self.last_objective = minimax_error[best].detach().clone()
+        self.last_candidate_objectives = minimax_error.detach().clone()
+        self.last_candidate_similarities = mean_similarity.detach().clone()
+        self.last_candidate_temporal_penalties = mean_temporal_penalty.detach().clone()
+        self.last_pareto_mask = pareto_mask.detach().clone()
+        self.last_normalized_similarity_error = normalized_similarity_error.detach().clone()
+        self.last_normalized_temporal_error = normalized_temporal_error.detach().clone()
+
+        # print(
+        #     f"Adaptive xi: {self.last_xi.item():.6f}"
+        #     f" | sm_score mean={similarity.mean().item():.6f}"
+        #     f" | fr_score mean={fr_activation.mean().item():.6f}"
+        # )
+
+        return candidate_batches[best].detach().clone()
+
+    def get_adaptive_xi(self) -> torch.Tensor:
+        return self.last_xi
+
+    def get_adaptive_diagnostics(self) -> dict:
+        return {
+            "xi": self.last_xi,
+            "mean_similarity": self.last_mean_similarity,
+            "mean_temporal_penalty": self.last_mean_temporal_penalty,
+            "objective": self.last_objective,
+            "candidate_xi": self.xi_candidates,
+            "candidate_objectives": self.last_candidate_objectives,
+            "candidate_similarities": self.last_candidate_similarities,
+            "candidate_temporal_penalties": self.last_candidate_temporal_penalties,
+            "pareto_mask": self.last_pareto_mask,
+            "normalized_similarity_error": self.last_normalized_similarity_error,
+            "normalized_temporal_error": self.last_normalized_temporal_error,
+        }
 
     def fetch(self, plant_state: torch.Tensor, batch_size: int, valid_size: int) -> torch.Tensor:
 
@@ -128,6 +268,7 @@ class ACTRCognitiveSampler(BaseSampler):
         # rewards = torch.softmax(rewards.squeeze(), dim=0)
         
         compacted_tuple *= rewards.squeeze()
+        # print(f"compacted_tuple: {compacted_tuple}", flush=True)
         # print(f"rewards after exp weighting: {rewards.squeeze()}")
         # print(f"compacted_item after reward weighting: {compacted_tuple}")
         
@@ -175,7 +316,7 @@ class ACTRCognitiveSampler(BaseSampler):
         # print(f"obs: {obs}")
         # print(f"sm_error: {sm_error}")
         
-        sm_score = (0.1 + torch.sqrt(sm_error[:,:].square().sum(dim=1))).pow(-1)  # Similarity score (the smaller the error, the higher the score)  
+        sm_score = (1.0 + torch.sqrt(sm_error[:,:].square().sum(dim=1))).pow(-1)  # Similarity score (the smaller the error, the higher the score)  
         
         # --------------------------------------------------
         # Critic loss score
@@ -191,22 +332,62 @@ class ACTRCognitiveSampler(BaseSampler):
             )
 
       
-        # cog_ranking = fr_score * self.fr_weight + sm_score * self.sm_weight
+        valid_count = min(valid_size, sm_score.numel())
+
+        if self.adaptive_xi:
+            sm_score_active = sm_score[:valid_count]
+            fr_score_active = fr_score[:valid_count]
+
+            family_id_active = family_ID[:valid_count].long()
+            elapsed_steps = torch.arange(
+                1,
+                valid_count + 1,
+                dtype=torch.float32,
+                device=self.device,
+            )
+            temporal_penalty = torch.zeros(
+                valid_count,
+                dtype=torch.float32,
+                device=self.device,
+            )
+
+            lambda_fr = max(float(-self.memory_decay_factor), 1e-6)
+            for cluster_id in range(self.family_number):
+                cluster_mask = family_id_active == cluster_id
+                cluster_size = int(cluster_mask.sum().item())
+                if cluster_size == 0:
+                    continue
+
+                cluster_elapsed = elapsed_steps[cluster_mask].clamp_min(1.0)
+                sum_decay = cluster_elapsed.pow(-lambda_fr).sum().clamp_min(1e-8)
+                equivalent_age = (
+                    torch.tensor(cluster_size, dtype=torch.float32, device=self.device)
+                    / sum_decay
+                ).pow(1.0 / lambda_fr)
+
+                cluster_penalty = (
+                    cluster_elapsed.max() / cluster_elapsed.min()
+                ) * equivalent_age
+                temporal_penalty[cluster_mask] = cluster_penalty
+
+            topk_ids = self.select_adaptive_batch(
+                similarity=sm_score_active,
+                fr_activation=fr_score_active,
+                temporal_penalty=temporal_penalty,
+                batch_size=batch_size,
+            )
+            # Original fixed ranking (retained for experiment comparison):
+            # cog_ranking = fr_score * self.fr_weight + sm_score * self.sm_weight
+            cog_ranking = fr_score_active + self.last_xi*sm_score_active
         
-        cog_ranking = fr_score * 0.4 + sm_score * 0.6 
-        
-        
-        
-        # include per
-        # cog_ranking = fr_score*0.0 + sm_score*0.0 + critic_score*1.0
-        # print(f"cog_ranking: {cog_ranking}")
-        
-        # cog_sum = torch.sum(cog_ranking)
-        # print(f"cog_ranking: {cog_ranking}")
-        # print(f"cog_sum: {cog_sum}")
-        
-        topk_values, topk_ids = torch.topk(cog_ranking, batch_size)
-        
+            topk_values = cog_ranking[topk_ids]
+        else:
+            cog_ranking = fr_score * self.fr_weight + sm_score * self.sm_weight
+            topk_values, topk_ids = torch.topk(cog_ranking, batch_size)
+
+        # Original PER-only ranking (retained for experiment comparison):
+        # topk_values, topk_ids = torch.topk(critic_score, batch_size)
+
         # Save sampled replay-buffer indices for per
         self._last_indices = topk_ids.detach().clone()
         

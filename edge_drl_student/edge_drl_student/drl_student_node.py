@@ -1,8 +1,4 @@
-#!/usr/bin/env python3
-# ============================================================================
-# Copyright (c) 2025-2026 Yihao Cai - All rights reserved
-# SPDX-License-Identifier: Apache-2.0
-# ============================================================================
+
 
 """
 DRL Student Node
@@ -136,8 +132,8 @@ class DRLStudentNode(Node):
                 "edge_state_type": EdgeState.ROBOT_STATE,
                 "edge_action_type": EdgeAction.CMD_VEL,
                 "action_bound":(
-                    torch.tensor([0.4,  -0.1, -0.3], device=self.device),
-                    torch.tensor([0.8,   0.1,  0.3], device=self.device)
+                    torch.tensor([0.6,  -0.5, -0.5], device=self.device),
+                    torch.tensor([1.0,   0.5,  0.5], device=self.device)
                 )
                 # "action_bound":(
                 #     torch.tensor([0.25, -0.1, -0.8], device=self.device),
@@ -207,7 +203,7 @@ class DRLStudentNode(Node):
         # ============================================================
         if self.run_type in {ExperimentRunType.RLM, ExperimentRunType.SHIELDING}:
             self.batch_size = 256
-            buf_size = int(2e5)
+            buf_size = int(1e7)
             prefill_size = self.batch_size
             self.buffer = SoloReplayBuffer(
                 buffer_size=buf_size,
@@ -220,8 +216,8 @@ class DRLStudentNode(Node):
             
         elif self.run_type in {ExperimentRunType.DUAL, ExperimentRunType.COGNITIVE}:
             
-            self.batch_size = 256
-            stu_buf_size = int(2e5) 
+            self.batch_size = 512
+            stu_buf_size = int(5e6) 
             tea_buf_size = int(1e3)
             teacher_prefill_size = 20
             
@@ -281,8 +277,8 @@ class DRLStudentNode(Node):
         self.episode_manager = EpisodeManager(
             logger=self.logger,
             # max_episode_length=int(3e5),
-            max_episode_length=int(1e5),
-            training_episode=10000,
+            max_episode_length=int(1.5e5),
+            training_episode=81,
             eval_during_train=True,
             eval_interval=eval_interval,
             moving_average_window=100,

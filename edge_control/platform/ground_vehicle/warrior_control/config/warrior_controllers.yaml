@@ -43,7 +43,7 @@ swerve_drive_controller:
       # vy_limit: [-0.1, 0.1]  # m/s
       # wz_limit: [-0.86, 0.545]  # rad/s
 
-      vx_limit: [0.1, 0.3]  # m/s
+      vx_limit: [ 0.0, 1.0]  # m/s
       vy_limit: [-0.1, 0.1]  # m/s
       wz_limit: [-0.9, 0.9]  # rad/s
 

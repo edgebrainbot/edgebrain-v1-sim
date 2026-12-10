@@ -6,6 +6,7 @@
 #include "edge_trigger/trigger.hpp"
 #include <algorithm>
 #include <iomanip>
+#include <sstream>
 #include <stdio.h>
 #include <math.h>
 
@@ -47,87 +48,87 @@ Trigger::Trigger(const rclcpp::NodeOptions & options)
     // //     }
     // // }
 
-    // // Load parameters
-    // dwell_steps_ = this->declare_parameter<int>("dwell_steps", 20);
-    // action_source_ = this->declare_parameter<int>("action_source", -1);
-    // update_rate_ = this->declare_parameter<double>("update_rate", 150.0);
-    // print_processing_ = this->declare_parameter<bool>("print_processing", false);
-    // is_start_with_teacher_ = this->declare_parameter<bool>("start_with_teacher", true);
-    // teacher_topic_name_ = this->declare_parameter<std::string>("teacher_topic_name", "/edge/teacher_action");
-    // student_topic_name_ = this->declare_parameter<std::string>("student_topic_name", "/edge/student_action");
-    // terminal_action_name_ = this->declare_parameter<std::string>("terminal_action_name", "/edge/terminal_action");
-    // monitor_state_topic_name_ = this->declare_parameter<std::string>("monitor_state_name", "/edge/robot_state");
+    // Load parameters
+    dwell_steps_ = this->declare_parameter<int>("dwell_steps", 20);
+    action_source_ = this->declare_parameter<int>("action_source", -1);
+    update_rate_ = this->declare_parameter<double>("update_rate", 150.0);
+    print_processing_ = this->declare_parameter<bool>("print_processing", false);
+    is_start_with_teacher_ = this->declare_parameter<bool>("start_with_teacher", true);
+    teacher_topic_name_ = this->declare_parameter<std::string>("teacher_topic_name", "/edge/teacher_action");
+    student_topic_name_ = this->declare_parameter<std::string>("student_topic_name", "/edge/student_action");
+    terminal_action_name_ = this->declare_parameter<std::string>("terminal_action_name", "/edge/terminal_action");
+    monitor_state_topic_name_ = this->declare_parameter<std::string>("monitor_state_name", "/edge/robot_state");
 
-    // std::string trigger_mode_str = this->declare_parameter<std::string>("trigger_mode", "self");
+    std::string trigger_mode_str = this->declare_parameter<std::string>("trigger_mode", "self");
     
-    // try {
-    //     trigger_mode_ = TriggerModeFromString(trigger_mode_str);
-    // }
-    // catch (const std::exception& e)
-    // {
-    //     RCLCPP_FATAL(this->get_logger(), "%s", e.what());
-    //     throw;
-    // }
+    try {
+        trigger_mode_ = TriggerModeFromString(trigger_mode_str);
+    }
+    catch (const std::exception& e)
+    {
+        RCLCPP_FATAL(this->get_logger(), "%s", e.what());
+        throw;
+    }
     
 
-    // RCLCPP_INFO(this->get_logger(), "🔘 Trigger action source is set to %s",
-    //     (action_source_ == 1) ? "teacher" :
-    //     (action_source_ == 0) ? "student" : "auto");
-    // RCLCPP_INFO(this->get_logger(), "🔘 Trigger mode is set to %s", 
-    //     (trigger_mode_ == TriggerMode::SELF) ? "self-trigger" : "event-trigger");
-    // if(trigger_mode_ == TriggerMode::SELF) {
-    //     RCLCPP_INFO(this->get_logger(), "🔘 Trigger dwell steps in self-trigger mode is set to %d", dwell_steps_);
-    // }
-    // RCLCPP_INFO(this->get_logger(), "🔘 Trigger update rate is set to %.1f Hz", update_rate_);
-    // RCLCPP_INFO(this->get_logger(), "🔘 Trigger print processing is set to %s", print_processing_ ? "true" : "false");
-    // RCLCPP_INFO(this->get_logger(), "🔘 Trigger start with teacher mode is set to %s", is_start_with_teacher_ ? "true" : "false");
-    // RCLCPP_INFO(this->get_logger(), "🔘 Trigger teacher topic: %s", teacher_topic_name_.c_str());
-    // RCLCPP_INFO(this->get_logger(), "🔘 Trigger student topic: %s", student_topic_name_.c_str());
-    // RCLCPP_INFO(this->get_logger(), "🔘 Trigger terminal action topic: %s", terminal_action_name_.c_str());
-    // RCLCPP_INFO(this->get_logger(), "🔘 Trigger monitor state topic: %s", monitor_state_topic_name_.c_str());
-    // // Initialize statistical tracking variables
-    // resetStats();
+    RCLCPP_INFO(this->get_logger(), "🔘 Trigger action source is set to %s",
+        (action_source_ == 1) ? "teacher" :
+        (action_source_ == 0) ? "student" : "auto");
+    RCLCPP_INFO(this->get_logger(), "🔘 Trigger mode is set to %s",
+        (trigger_mode_ == TriggerMode::SELF) ? "self-trigger" : "event-trigger");
+    if(trigger_mode_ == TriggerMode::SELF) {
+        RCLCPP_INFO(this->get_logger(), "🔘 Trigger dwell steps in self-trigger mode is set to %d", dwell_steps_);
+    }
+    RCLCPP_INFO(this->get_logger(), "🔘 Trigger update rate is set to %.1f Hz", update_rate_);
+    RCLCPP_INFO(this->get_logger(), "🔘 Trigger print processing is set to %s", print_processing_ ? "true" : "false");
+    RCLCPP_INFO(this->get_logger(), "🔘 Trigger start with teacher mode is set to %s", is_start_with_teacher_ ? "true" : "false");
+    RCLCPP_INFO(this->get_logger(), "🔘 Trigger teacher topic: %s", teacher_topic_name_.c_str());
+    RCLCPP_INFO(this->get_logger(), "🔘 Trigger student topic: %s", student_topic_name_.c_str());
+    RCLCPP_INFO(this->get_logger(), "🔘 Trigger terminal action topic: %s", terminal_action_name_.c_str());
+    RCLCPP_INFO(this->get_logger(), "🔘 Trigger monitor state topic: %s", monitor_state_topic_name_.c_str());
+    // Initialize statistical tracking variables
+    resetStats();
 
-    // // Initialize cached variables
-    // resetCachedVariables();
+    // Initialize cached variables
+    resetCachedVariables();
 
-    // // Subscribers (state, teacher action, student action, obstacle distance)
-    // sub_edge_state_ = this->create_subscription<edge_msgs::msg::EdgeState>(
-    //     monitor_state_topic_name_, 50, std::bind(&Trigger::edgeStateCallback, this, _1));
+    // Subscribers (state, teacher action, student action, obstacle distance)
+    sub_edge_state_ = this->create_subscription<edge_msgs::msg::EdgeState>(
+        monitor_state_topic_name_, 50, std::bind(&Trigger::edgeStateCallback, this, _1));
 
-    // sub_teacher_action_ = this->create_subscription<edge_msgs::msg::EdgeAction>(
-    //     teacher_topic_name_, 50, std::bind(&Trigger::teacherActionCallback, this, _1));
+    sub_teacher_action_ = this->create_subscription<edge_msgs::msg::EdgeAction>(
+        teacher_topic_name_, 50, std::bind(&Trigger::teacherActionCallback, this, _1));
 
-    // sub_student_action_ = this->create_subscription<edge_msgs::msg::EdgeAction>(
-    //     student_topic_name_, 50, std::bind(&Trigger::studentActionCallback, this, _1));
+    sub_student_action_ = this->create_subscription<edge_msgs::msg::EdgeAction>(
+        student_topic_name_, 50, std::bind(&Trigger::studentActionCallback, this, _1));
 
-    // sub_obstacle_distance_ = this->create_subscription<std_msgs::msg::Float32>(
-    //     "/obstacle_min_distance", 50, std::bind(&Trigger::obstacleDistanceCallback, this, _1));
+    sub_obstacle_distance_ = this->create_subscription<std_msgs::msg::Float32>(
+        "/obstacle_min_distance", 50, std::bind(&Trigger::obstacleDistanceCallback, this, _1));
 
-    // sub_goal_distance_ = this->create_subscription<std_msgs::msg::Float32>(
-    //     "/goal_distance", 50, std::bind(&Trigger::goalDistanceCallback, this, _1));
+    sub_goal_distance_ = this->create_subscription<std_msgs::msg::Float32>(
+        "/goal_distance", 50, std::bind(&Trigger::goalDistanceCallback, this, _1));
 
-    // // Publishers (for alert and terminal action)
-    // pub_alert_  = this->create_publisher<std_msgs::msg::Bool>("is_safe", 50);
-    // pub_fall_   = this->create_publisher<std_msgs::msg::Bool>("is_fall", 50);
-    // pub_action_ = this->create_publisher<edge_msgs::msg::EdgeAction>(terminal_action_name_, 50);
+    // Publishers (for alert and terminal action)
+    pub_alert_  = this->create_publisher<std_msgs::msg::Bool>("is_safe", 50);
+    pub_fall_   = this->create_publisher<std_msgs::msg::Bool>("is_fall", 50);
+    pub_action_ = this->create_publisher<edge_msgs::msg::EdgeAction>(terminal_action_name_, 50);
 
-    // // Service for getting switching statistics
-    // srv_get_switching_stats_ = this->create_service<edge_msgs::srv::GetSwitchingStats>(
-    //     "get_switching_stats",
-    //     std::bind(&Trigger::getStatsCallback, this, _1, _2));
+    // Service for getting switching statistics
+    srv_get_switching_stats_ = this->create_service<edge_msgs::srv::GetSwitchingStats>(
+        "get_switching_stats",
+        std::bind(&Trigger::getStatsCallback, this, _1, _2));
 
-    // // Service for resetting switching statistics
-    // srv_reset_switching_stats_ = this->create_service<edge_msgs::srv::ResetSwitchingStats>(
-    //     "reset_switching_stats",
-    //     std::bind(&Trigger::resetStatsCallback, this, _1, _2));
+    // Service for resetting switching statistics
+    srv_reset_switching_stats_ = this->create_service<edge_msgs::srv::ResetSwitchingStats>(
+        "reset_switching_stats",
+        std::bind(&Trigger::resetStatsCallback, this, _1, _2));
 
-    // // Timer for periodic update
-    // auto period = std::chrono::duration<double>(1.0 / update_rate_);
-    // timer_ = this->create_wall_timer(period, std::bind(&Trigger::updateLoop, this));
+    // Timer for periodic update
+    auto period = std::chrono::duration<double>(1.0 / update_rate_);
+    timer_ = this->create_wall_timer(period, std::bind(&Trigger::updateLoop, this));
 
-    // // Initialize Safety Monitor
-    // safety_monitor_ = std::make_shared<edge::trigger::SafetyMonitor>();
+    // Initialize Safety Monitor
+    safety_monitor_ = std::make_shared<edge::trigger::SafetyMonitor>();
 
     // // state_file_.open("/home/wrclub/state_log.txt", std::ios::out | std::ios::app);
     // // if (!state_file_.is_open())
@@ -149,33 +150,47 @@ Trigger::Trigger(const rclcpp::NodeOptions & options)
 
 
 
-    // RCLCPP_INFO(this->get_logger(), "🔘 The Trigger Component is initialized.");
+    RCLCPP_INFO(this->get_logger(), "🔘 The Trigger Component is initialized.");
 
 }
 
 void Trigger::studentActionCallback(const edge_msgs::msg::EdgeAction::SharedPtr msg)
 {
-    // last_stu_action_ = *msg;
-    // if (!is_stu_action_initialized_) is_stu_action_initialized_ = true;
+    last_stu_action_ = *msg;
+    if (!is_stu_action_initialized_) is_stu_action_initialized_ = true;
 }
 
 void Trigger::teacherActionCallback(const edge_msgs::msg::EdgeAction::SharedPtr msg)
 {
-    // last_tea_action_ = *msg;
-    // if (!is_tea_action_initialized_) is_tea_action_initialized_ = true;
+    last_tea_action_ = *msg;
+    if (!is_tea_action_initialized_) is_tea_action_initialized_ = true;
+    RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
+        "last_tea_action_: type=%u, mode=%u, values=%s",
+        static_cast<unsigned>(last_tea_action_.action_type),
+        static_cast<unsigned>(last_tea_action_.action_mode),
+        ([this]() {
+            std::ostringstream values;
+            values << std::fixed << std::setprecision(6) << '[';
+            for (size_t i = 0; i < last_tea_action_.action_value.size(); ++i) {
+                if (i > 0) values << ", ";
+                values << last_tea_action_.action_value[i];
+            }
+            values << ']';
+            return values.str();
+        })().c_str());
 }
 
 void Trigger::edgeStateCallback(const edge_msgs::msg::EdgeState::SharedPtr msg)
 {
-    // if(msg->state_type != edge_msgs::msg::EdgeState::ROBOT_STATE) {
-    //     RCLCPP_WARN(this->get_logger(), "Received EdgeState message with unsupported state_type: %d", msg->state_type);
-    //     return;
-    // }
-    // if (msg->state_value.size() < 12) {
-    //     RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
-    //         "Ignoring incomplete robot state: expected at least 12 values.");
-    //     return;
-    // }
+    if(msg->state_type != edge_msgs::msg::EdgeState::ROBOT_STATE) {
+        RCLCPP_WARN(this->get_logger(), "Received EdgeState message with unsupported state_type: %d", msg->state_type);
+        return;
+    }
+    if (msg->state_value.size() < 12) {
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
+            "Ignoring incomplete robot state: expected at least 12 values.");
+        return;
+    }
     // roll_rate_ = msg->state_value[9];
     // pitch_rate_ = msg->state_value[10];
     // if (angular_rates_file_.is_open()) {
@@ -481,7 +496,7 @@ void Trigger::updateLoop()
     }
     else {
         terminal_blending_weight_ = 0.05 * obstacle_distance_map_ * obstacle_distance_map_ + 20.0 * roll_rate_ * roll_rate_ + 20.0 * pitch_rate_ * pitch_rate_;
-        terminal_blending_weight_ = std::clamp(terminal_blending_weight_, 0.3, 1.0);
+        terminal_blending_weight_ = std::clamp(terminal_blending_weight_*0.6, 0.2, 1.0);
     }
 
     // terminal_blending_weight_ = 0.05 * obstacle_distance_map_ * obstacle_distance_map_ + 20.0 * roll_rate_ * roll_rate_ + 20.0 * pitch_rate_ * pitch_rate_;

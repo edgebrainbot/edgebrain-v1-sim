@@ -51,12 +51,19 @@ private:
     double wz_cmd_ = 0.0;
 
     // Command velocity limits
-    double vx_limit_min_ = -0.3;
-    double vx_limit_max_ = 0.3;
+    // double vx_limit_min_ = -0.3;
+    // double vx_limit_max_ = 0.3;
+    // double vy_limit_min_ = -0.3;
+    // double vy_limit_max_ = 0.3;
+    // double wz_limit_min_ = -0.5;
+    // double wz_limit_max_ = 0.5;
+
+    double vx_limit_min_ = -0.0;
+    double vx_limit_max_ =  1.0;
     double vy_limit_min_ = -0.3;
-    double vy_limit_max_ = 0.3;
+    double vy_limit_max_ =  0.3;
     double wz_limit_min_ = -0.5;
-    double wz_limit_max_ = 0.5;
+    double wz_limit_max_ =  0.5;
 
     // Odom estimation variables
     double x_ = 0.0;

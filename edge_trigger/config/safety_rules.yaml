@@ -133,6 +133,6 @@ fall_detection:
   enabled: true
   
   thresholds:
-    height: 0.10      # in meters - critical height drop (below this is a fall)
-    roll: 0.9       # in radians - critical roll angle  (approx 135 degrees)
-    pitch: 0.9      # in radians - critical pitch angle (approx 135 degrees)
+    height: 0.05    # in meters - critical height drop (below this is a fall)
+    roll: 1.845  # in radians - critical roll angle  (approx 135 degrees)
+    pitch: 1.845 # in radians - critical pitch angle (approx 135 degrees)

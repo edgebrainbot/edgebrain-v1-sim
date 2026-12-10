@@ -46,17 +46,17 @@ def generate_launch_description():
                 FindPackageShare("local_planner"), "paths"
             ]),
             "vehicleLength": 1.2,  # 0.3
-            "vehicleWidth": 1.2,   # 0.7
+            "vehicleWidth":  1.2,   # 0.7
             "sensorOffsetX": LaunchConfiguration("sensorOffsetX"),
             "sensorOffsetY": LaunchConfiguration("sensorOffsetY"),
             "twoWayDrive": LaunchConfiguration("twoWayDrive"),
             "laserVoxelSize": 0.05,  # 0.05
-            "terrainVoxelSize": 0.2, # 0.2 (orign) 1.0
+            "terrainVoxelSize": 0.5, # 0.2 (orign) 1.0
             "useTerrainAnalysis": True,
             "checkObstacle": True,
             "checkRotObstacle": False, # False (orign)
             # "adjacentRange": 3.0,     # Original
-            "adjacentRange": 6.0,
+            "adjacentRange": 5.0,
             # "obstacleHeightThre": 0.3,
             "obstacleHeightThre": 0.3,
 
@@ -108,7 +108,7 @@ def generate_launch_description():
             "pubSkipNum": 1,
             "twoWayDrive": LaunchConfiguration("twoWayDrive"),
             "lookAheadDis": 0.5,    # Original 0.5
-            "yawRateGain": 1.5,    # Original 1.5
+            "yawRateGain": 1.5,     # Original 1.5
             "stopYawRateGain": 1.5,
             "maxYawRate": 45.0,
             "maxSpeed": LaunchConfiguration("maxSpeed"),
