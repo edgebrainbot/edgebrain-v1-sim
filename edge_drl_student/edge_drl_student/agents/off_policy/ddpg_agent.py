@@ -198,8 +198,10 @@ class DDPGAgent(OffPolicyAgent):
         # td_loss = ((q - target_val) ** 2).mean() 
        
         # for per 
-        critic_loss_per_sample = ((q - target_val) ** 2).reshape(-1)
-        td_loss = critic_loss_per_sample.mean()
+        td_errors = (q - target_val).reshape(-1)
+        critic_loss_per_sample = td_errors.square()
+        weights = self.replay_buffer.get_per_weights() if hasattr(self.replay_buffer, "get_per_weights") else None
+        td_loss = (critic_loss_per_sample * weights.to(critic_loss_per_sample.device)).mean() if weights is not None else critic_loss_per_sample.mean()
         
         
         
@@ -240,7 +242,7 @@ class DDPGAgent(OffPolicyAgent):
         # for per
         if hasattr(self.replay_buffer, "update_critic_scores"):
             self.replay_buffer.update_critic_scores(
-                critic_loss_per_sample.detach()
+                td_errors.detach()
             )
  
         # ---- update running std of Q for next step's temperature ----

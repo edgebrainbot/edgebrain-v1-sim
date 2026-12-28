@@ -250,6 +250,7 @@ class DRLStudentNode(Node):
                 tea_blending_weight=tea_blending_weight,
                 obs_dim=self.obs_dim,
                 action_dim=self.act_dim,
+                adaptive_xi=True,
                 device=self.device,
             )
                 

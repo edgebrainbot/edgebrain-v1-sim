@@ -27,6 +27,7 @@ class ACTRCognitiveSampler(BaseSampler):
                  family_criteria: float = 0.15,        # default 0.5
                  family_number: int = 55,              # default 55
                  memory_decay_factor: float = -0.01,   # default -0.5
+                #  memory_decay_factor: float = -10.0,   # default -0.5
                  fr_weight: float = 0.0,
                  sm_weight: float = 1.0,
                  critic_weight: float = 1.0, 
@@ -83,8 +84,11 @@ class ACTRCognitiveSampler(BaseSampler):
             device=self.device
         )
         self._last_indices = None
+        self.last_sampling_scores = None
 
-        self._last_blending_action = torch.Tensor([0.] * 6).to(device)     # Blended action output
+        self._last_blending_action = torch.zeros(
+            self.replay_buf.action_dim, dtype=self.replay_buf.actions.dtype, device=self.device
+        )
 
 
         self._last_time = time.time()
@@ -285,6 +289,7 @@ class ACTRCognitiveSampler(BaseSampler):
             # print(f"time_idx dtype: {time_idx.dtype}")
             # print(f"family_freezing_i shape: {family_freezing_i.shape}")
             elementwise_fr_score_i = (time_idx + 1).pow(self.memory_decay_factor) * family_freezing_i  # This is elementwise multiplications. Indx indicate time difference;
+            # elementwise_fr_score_i = (time_idx + 1).pow(-10.0) * family_freezing_i  #
             # print(f"elementwise_fr_score_i: {elementwise_fr_score_i}")
             # sum_fr_score_i_origin = torch.matmul(self.upper_triangular_matrix, elementwise_fr_score_i)  # This is matrix-vector multiplication. 
             sum_fr_score_i = elementwise_fr_score_i.sum() * self.upper_triangular_vector.squeeze()  # ********** KEY FIX **********
@@ -378,11 +383,16 @@ class ACTRCognitiveSampler(BaseSampler):
             )
             # Original fixed ranking (retained for experiment comparison):
             # cog_ranking = fr_score * self.fr_weight + sm_score * self.sm_weight
-            cog_ranking = fr_score_active + self.last_xi*sm_score_active
+            # cog_ranking = fr_score_active + self.last_xi*sm_score_active
+            cog_ranking = fr_score_active + 1.0*sm_score_active
+            # Adaptive selection ranks by frequency/recency + xi * similarity.
+            self.last_sampling_scores = (fr_score_active + self.last_xi * sm_score_active).detach()
         
             topk_values = cog_ranking[topk_ids]
         else:
-            cog_ranking = fr_score * self.fr_weight + sm_score * self.sm_weight
+            # cog_ranking = fr_score * self.fr_weight + sm_score * self.sm_weight
+            cog_ranking = fr_score * 1.0 + sm_score * 1.0
+            self.last_sampling_scores = cog_ranking[:valid_count].detach()
             topk_values, topk_ids = torch.topk(cog_ranking, batch_size)
 
         # Original PER-only ranking (retained for experiment comparison):
@@ -423,6 +433,22 @@ class ACTRCognitiveSampler(BaseSampler):
         return batch_samples
 
    
+    def mix_per_probabilities(self, per_probs, cognitive_weight, eps=1e-6):
+        """Combine PER probabilities with this sampler's latest cognitive scores."""
+        if not 0.0 <= cognitive_weight <= 1.0:
+            raise ValueError("cognitive_weight must be between 0 and 1")
+        if cognitive_weight == 0.0:
+            return per_probs
+        scores = self.last_sampling_scores
+        if scores is None or scores.numel() != per_probs.numel():
+            raise ValueError("cognitive scores must match the valid replay size")
+        scores = scores.detach().to(device=per_probs.device, dtype=per_probs.dtype).reshape(-1)
+        if not torch.isfinite(scores).all():
+            raise ValueError("cognitive scores must be finite")
+        scores = (scores - scores.min()) / (scores.max() - scores.min()).clamp_min(eps)
+        cognitive_probs = torch.softmax(scores, dim=0)
+        # return (1.0 - cognitive_weight) * per_probs + cognitive_weight * cognitive_probs
+        return per_probs
     # out for per
     # def update(self, indices: np.ndarray, **kwargs):
     #     """ Update sampling priorities based on provided criteria."""

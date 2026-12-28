@@ -33,25 +33,30 @@ class PERSampler(BaseSampler):
         self.last_weights = None
 
 
+    def get_probabilities(self, valid_size: int):
+        if not 0 < valid_size <= self.replay_buf.buffer_size:
+            raise ValueError("valid_size must be within the replay buffer capacity")
+        probs = self.priorities[:valid_size].pow(self.alpha)
+        return probs / probs.sum()
+
     def fetch(
         self,
         plant_state: torch.Tensor,
         batch_size: int,
         valid_size: int,
+        probabilities: torch.Tensor = None,
     ):
 
         if valid_size <= 0:
             raise ValueError("Cannot fetch from an empty buffer.")
 
-        # Only priorities corresponding to valid experiences.
-        priorities = self.priorities[:valid_size]
-
-        # PER:
-        # P(i) = p_i^alpha / sum_j p_j^alpha
-        probs = priorities.pow(self.alpha)
+        probs = self.get_probabilities(valid_size) if probabilities is None else probabilities
+        if probs.shape != (valid_size,) or not torch.isfinite(probs).all() or (probs < 0).any() or probs.sum() <= 0:
+            raise ValueError("probabilities must be a finite, nonnegative vector of valid_size")
         probs = probs / probs.sum()
 
-        replacement = valid_size < batch_size
+        # Independent draws make the usual PER importance weights applicable.
+        replacement = True
 
         indices = torch.multinomial(
             probs,
@@ -101,6 +106,11 @@ class PERSampler(BaseSampler):
 
     def get_weights(self):
         return self.last_weights
+
+    def on_insert(self, index, valid_size):
+        """Give new transitions the highest current priority."""
+        priority = self.priorities[:valid_size].max() if valid_size else 1.0
+        self.priorities[index] = priority
 
 
     def get_indices(self):

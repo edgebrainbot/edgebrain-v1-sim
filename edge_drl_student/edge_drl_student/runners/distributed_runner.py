@@ -705,7 +705,7 @@ class DistributedRunner:
         # Blend with teacher action (for cognitive buffer)
         if isinstance(self.replay_buffer, CognitiveReplayBuffer):
             
-            # blended_action = self.replay_buffer.get_weighted_blended_action()
+            blended_action = self.replay_buffer.get_weighted_blended_action()
             # ini_cri = blended_action.abs().sum().item()
             
             
@@ -726,10 +726,11 @@ class DistributedRunner:
             #                )
             
             # learned_action = (1 - terminal_blending_weight) * policy_action + terminal_blending_weight * blended_action
-            # learned_action = 1.0 * policy_action + 0.0 * blended_action
+            # learned_action = 0.8 * policy_action + 0.2 * blended_action
             learned_action =  policy_action 
         else:
             learned_action = policy_action
+            # learned_action = 0.8 * policy_action + 0.2 * blended_action
         
         # learned_action[2] -= 0.03
 

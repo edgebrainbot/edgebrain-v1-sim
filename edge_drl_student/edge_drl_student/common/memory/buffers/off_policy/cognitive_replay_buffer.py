@@ -7,6 +7,7 @@ from edge_drl_student.common.memory.buffers import SoloReplayBuffer
 from edge_drl_student.common.memory.buffers.base_buffer import BaseBuffer
 from edge_drl_student.common.memory.buffers.off_policy.dual_replay_buffer import DualReplayBuffer, ENVELOPE_P
 from edge_drl_student.common.memory.samplers.cognitive_sampler import ACTRCognitiveSampler
+from edge_drl_student.common.memory.samplers.per_sampler import PERSampler
 from edge_drl_student.common.memory.samplers.uniform_sampler import UniformSampler
 from edge_drl_student.common.memory.buffers import Transition, TransitionBatch
 from edge_drl_student.utils.utils import ActionMode, safety_value
@@ -18,8 +19,8 @@ class CognitiveReplayBuffer(DualReplayBuffer):
                  student_prefill_size: int,
                  teacher_buf_size: int, 
                  teacher_prefill_size: int,
-                 stu_blending_weight: float = 0.0,
-                 tea_blending_weight: float = 1.0,
+                 stu_blending_weight: float = 1.0,
+                 tea_blending_weight: float = 0.0,
                  obs_dim: int = 12,
                  action_dim: int = 6,
                 #  xi_candidates: tuple = (0, 0.2, 0.4, 0.6, 0.8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10),
@@ -27,6 +28,7 @@ class CognitiveReplayBuffer(DualReplayBuffer):
                  xi_candidates: tuple = (0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0),
                  adaptive_xi: bool = True,
                  device: str = "cpu",
+                 cognitive_per_weight: float = 0.0,
                  ) -> None:
 
         super().__init__(
@@ -58,11 +60,27 @@ class CognitiveReplayBuffer(DualReplayBuffer):
             adaptive_xi=adaptive_xi,
             device=device
         )
+        self.stu_per_sampler = PERSampler(self.stu_buf, device=device)
+        self.tea_per_sampler = PERSampler(self.tea_buf, device=device)
+        if not 0.0 <= cognitive_per_weight <= 1.0:
+            raise ValueError("cognitive_per_weight must be between 0 and 1")
+        self.cognitive_per_weight = cognitive_per_weight
+        self._per_weights = None
         
         self.stu_blending_weight = stu_blending_weight
         self.tea_blending_weight = tea_blending_weight
         
         print("Initialized CognitiveReplayBuffer with cognitive samplers for both student and teacher buffers.")
+
+    def add_transition(self, transition, action_mode):
+        if action_mode == ActionMode.STUDENT:
+            buf, sampler = self.stu_buf, self.stu_per_sampler
+        elif action_mode == ActionMode.TEACHER:
+            buf, sampler = self.tea_buf, self.tea_per_sampler
+        else:
+            raise RuntimeError(f"Unrecognized action mode: {action_mode}")
+        sampler.on_insert(buf.pointer, buf.size)
+        super().add_transition(transition, action_mode)
 
     def sample(self, batch_size: int) -> TransitionBatch:
         """Override sample method to use cognitive sampling strategy.
@@ -125,8 +143,26 @@ class CognitiveReplayBuffer(DualReplayBuffer):
         self.stu_cognitive_sampler._last_indices = None
         self.tea_cognitive_sampler._last_indices = None
 
-        stu_batch = self.stu_cognitive_sampler.fetch(self.boundary_obs, stu_batch_size, self.stu_buf.size) if stu_batch_size > 0 else None
-        tea_batch = self.tea_cognitive_sampler.fetch(self.boundary_obs, tea_batch_size, self.tea_buf.size) if tea_batch_size > 0 else None
+        # Cognitive selection still determines action blending; its scores also
+        # contribute to the probability of each independent training draw.
+        if stu_batch_size > 0:
+            self.stu_cognitive_sampler.fetch(self.boundary_obs, min(stu_batch_size, self.stu_buf.size), self.stu_buf.size)
+        if tea_batch_size > 0:
+            self.tea_cognitive_sampler.fetch(self.boundary_obs, tea_batch_size, self.tea_buf.size)
+        def sample_mixed(cognitive_sampler, per_sampler, size, count):
+            if count == 0:
+                return None
+            per_probs = per_sampler.get_probabilities(size)
+            mixed_probs = cognitive_sampler.mix_per_probabilities(
+                per_probs, self.cognitive_per_weight, per_sampler.eps
+            )
+            return per_sampler.fetch(self.boundary_obs, count, size, mixed_probs)
+
+        stu_batch = sample_mixed(self.stu_cognitive_sampler, self.stu_per_sampler, self.stu_buf.size, stu_batch_size)
+        tea_batch = sample_mixed(self.tea_cognitive_sampler, self.tea_per_sampler, self.tea_buf.size, tea_batch_size)
+        self.stu_per_sampler.last_indices = self.stu_per_sampler.last_indices if stu_batch_size else None
+        self.tea_per_sampler.last_indices = self.tea_per_sampler.last_indices if tea_batch_size else None
+        self._per_weights = torch.cat([sampler.get_weights() for sampler, n in ((self.stu_per_sampler, stu_batch_size), (self.tea_per_sampler, tea_batch_size)) if n > 0])
 
         print(f"stu_batch_size: {stu_batch_size}, tea_batch_size: {tea_batch_size}")
 
@@ -168,20 +204,23 @@ class CognitiveReplayBuffer(DualReplayBuffer):
         critic_loss_per_sample = (
             critic_loss_per_sample.detach().reshape(-1)
         )
-        stu_indices = self.stu_cognitive_sampler._last_indices
-        tea_indices = self.tea_cognitive_sampler._last_indices
+        stu_indices = self.stu_per_sampler.get_indices()
+        tea_indices = self.tea_per_sampler.get_indices()
         stu_n = 0 if stu_indices is None else len(stu_indices)
         tea_n = 0 if tea_indices is None else len(tea_indices)
         if stu_n > 0:
-            self.stu_cognitive_sampler.update(
+            self.stu_per_sampler.update(
                 stu_indices,
-                critic_loss=critic_loss_per_sample[:stu_n]
+                td_errors=critic_loss_per_sample[:stu_n]
             )
         if tea_n > 0:
-            self.tea_cognitive_sampler.update(
+            self.tea_per_sampler.update(
                 tea_indices,
-                critic_loss=critic_loss_per_sample[stu_n:stu_n + tea_n]
+                td_errors=critic_loss_per_sample[stu_n:stu_n + tea_n]
             )
+
+    def get_per_weights(self):
+        return self._per_weights
 
     def get_weighted_blended_action(self) -> torch.Tensor:
         """Get the weighted blended action from both cognitive samplers.
@@ -199,6 +238,7 @@ class CognitiveReplayBuffer(DualReplayBuffer):
         elif tea_action is None:
             return stu_action
         else:
-            blended_action = (self.stu_blending_weight * stu_action +
-                              self.tea_blending_weight * tea_action)
+            # blended_action = (self.stu_blending_weight * stu_action +
+            #                   self.tea_blending_weight * tea_action)
+            blended_action = stu_action
             return blended_action
