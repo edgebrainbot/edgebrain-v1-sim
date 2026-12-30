@@ -98,6 +98,26 @@ $$
 - ✅ ROS 2 node structure with configurable frequency and CPU core binding
 - ✅ Easy integration with Nvidia Jetson platforms and other real hardwares
 
+### Replay sampling
+
+The off-policy replay sampler can be selected with the `sampling_strategy` launch
+argument. The default is the Truncated Geometric sampler from [Korniak et al.,
+*When Does Non-Uniform Replay Matter in Reinforcement Learning?*](https://arxiv.org/abs/2605.10236).
+Its recency parameter defaults to `tg_alpha:=10.0`, as in the paper. To compare
+against the previous cognitive/PER behavior, set
+`sampling_strategy:=legacy` on a launch command.
+
+To run this sampler as a standalone mode, set `run:=truncated_geometric`.
+This selects a solo replay buffer and automatically enables the paper sampler,
+without the cognitive/teacher-action blending path.
+
+The sampler smoothly assigns greater probability to newer transitions,
+$p(i) \propto 2^{\alpha i/(N_{\max}-1)}$, while retaining support over the full
+buffer. It uses sampling with replacement and deliberately does not apply
+importance-sampling correction, matching the paper's method. For a wrapped
+circular buffer, logical oldest-to-newest indices are mapped to physical storage
+slots before gathering transitions.
+
 ---
 
 ## 🔧 Installation

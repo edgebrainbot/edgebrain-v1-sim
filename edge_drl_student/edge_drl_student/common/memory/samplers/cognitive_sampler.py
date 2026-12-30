@@ -6,6 +6,9 @@ from typing import Tuple
 from edge_drl_student.common.memory.buffers.base_buffer import Transition
 from edge_drl_student.common.memory.buffers.off_policy.dual_replay_buffer import DualReplayBuffer
 from edge_drl_student.common.memory.buffers import SoloReplayBuffer
+from edge_drl_student.common.memory.samplers.truncated_geometric_sampler import (
+    TruncatedGeometricSampler,
+)
 from edge_drl_student.utils.utils import ActionMode
 from .base_sampler import BaseSampler
 
@@ -14,9 +17,8 @@ class ACTRCognitiveSampler(BaseSampler):
     """
     ACTRCognitiveSampler
     ---------------
-    A sampler that implements ACT-R cognitive sampling strategy.
-    This sampler prioritizes experiences based on a cognitive model that
-    considers factors such as frequency, recency, and similarity to current state.
+    Select replay batches with ACT-R cognitive sampling or Truncated Geometric.
+    The ACT-R strategy combines frequency, recency, and state similarity.
     ---------------
     """
 
@@ -36,7 +38,9 @@ class ACTRCognitiveSampler(BaseSampler):
                 #  xi_candidates: tuple = (0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0),
                  xi_candidates: tuple = (0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0),
                  adaptive_xi: bool = True,
-                 device: str = "cpu"):
+                 device: str = "cpu",
+                 sampling_strategy: str = "truncated_geometric",
+                 tg_alpha: float = 10.0):
         
         self.replay_buf = replay_buf
         super().__init__(replay_buf.buffer_size)
@@ -52,6 +56,16 @@ class ACTRCognitiveSampler(BaseSampler):
         self.sm_weight = sm_weight         # similarity weight
         self.critic_weight = critic_weight # per weight
         self.adaptive_xi = adaptive_xi
+        if sampling_strategy not in {"legacy", "truncated_geometric"}:
+            raise ValueError(
+                "sampling_strategy must be 'legacy' or 'truncated_geometric'"
+            )
+        self.sampling_strategy = sampling_strategy
+        self.truncated_geometric_sampler = None
+        if sampling_strategy == "truncated_geometric":
+            self.truncated_geometric_sampler = TruncatedGeometricSampler(
+                replay_buf, alpha=tg_alpha, device=device
+            )
 
         candidate_weights = torch.as_tensor(
             xi_candidates,
@@ -208,8 +222,7 @@ class ACTRCognitiveSampler(BaseSampler):
     def fetch(self, plant_state: torch.Tensor, batch_size: int, valid_size: int) -> torch.Tensor:
 
         
-        """
-        Uniformly sample indices from [0, valid_size).
+        """Fetch a batch using the configured replay sampling strategy.
 
         Args:
             plant_state (torch.Tensor): Current state of the plant.
@@ -217,7 +230,7 @@ class ACTRCognitiveSampler(BaseSampler):
             valid_size (int): Number of valid transitions currently stored.
 
         Returns:
-            torch.Tensor: Randomly sampled indices.
+            torch.Tensor: Gathered transition batch.
         """
         if valid_size <= 0:
             raise ValueError("Cannot fetch from an empty buffer.")
@@ -225,6 +238,19 @@ class ACTRCognitiveSampler(BaseSampler):
             raise ValueError(
                 f"valid_size ({valid_size}) cannot exceed buffer_size ({self.replay_buf.size})."
             )
+
+        if self.sampling_strategy == "truncated_geometric":
+            indices = self.truncated_geometric_sampler.fetch(
+                batch_size, valid_size
+            )
+            self._last_indices = indices.detach().clone()
+            self.last_sampling_scores = None
+
+            blend_count = max(1, min(self.blending_size, indices.numel()))
+            self._last_blending_action = self.replay_buf.actions[
+                indices[:blend_count]
+            ].mean(dim=0)
+            return self.replay_buf.gather(indices)
 
         t1 = time.time()
         # Get indices according to time order

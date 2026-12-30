@@ -1,2 +1,3 @@
 from .base_sampler import BaseSampler
 from .uniform_sampler import UniformSampler
+from .truncated_geometric_sampler import TruncatedGeometricSampler

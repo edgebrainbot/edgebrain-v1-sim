@@ -471,7 +471,10 @@ class DistributedRunner:
                 return False
             
         # Runtime Learning Machine (RLM) logic
-        elif self.run_type == ExperimentRunType.RLM:
+        elif self.run_type in {
+            ExperimentRunType.RLM,
+            ExperimentRunType.TRUNCATED_GEOMETRIC,
+        }:
             if action_mode in [ActionMode.STUDENT, ActionMode.TEACHER]:
                 self.replay_buffer.add_transition(t, action_mode=action_mode)
                 self.node.get_logger().info(
@@ -481,7 +484,7 @@ class DistributedRunner:
                 )
             else:
                 self.node.get_logger().warning(
-                    f"Received uncertain transition in RLM run, ignoring."
+                    f"Received uncertain transition in {self.run_type.name} run, ignoring."
                 )
                 return False
         
@@ -806,7 +809,11 @@ class DistributedRunner:
             return
         
         # Log buffer sizes
-        if self.run_type in {ExperimentRunType.SHIELDING, ExperimentRunType.RLM}:
+        if self.run_type in {
+            ExperimentRunType.SHIELDING,
+            ExperimentRunType.RLM,
+            ExperimentRunType.TRUNCATED_GEOMETRIC,
+        }:
             self.logger.writer.add_scalar('Learn/buffer_size/solo_buf', self.replay_buffer.buffer_size, self.actor_learner.update_count)
         
         else:
@@ -814,7 +821,11 @@ class DistributedRunner:
             self.logger.writer.add_scalar('Learn/buffer_size/teacher', self.replay_buffer.tea_buf_size, self.actor_learner.update_count)
 
         # Check if buffers are ready
-        if self.run_type in {ExperimentRunType.SHIELDING, ExperimentRunType.RLM}:
+        if self.run_type in {
+            ExperimentRunType.SHIELDING,
+            ExperimentRunType.RLM,
+            ExperimentRunType.TRUNCATED_GEOMETRIC,
+        }:
             if not self.replay_buffer.is_ready:
                 self.node.get_logger().info(
                     f"Replay buffer not ready. "

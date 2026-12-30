@@ -20,6 +20,9 @@ from edge_drl_student.runners.distributed_runner import DistributedRunner
 from edge_drl_student.common.memory.buffers.off_policy.solo_replay_buffer import SoloReplayBuffer
 from edge_drl_student.common.memory.buffers.off_policy.dual_replay_buffer import DualReplayBuffer
 from edge_drl_student.common.memory.buffers.off_policy.cognitive_replay_buffer import CognitiveReplayBuffer
+from edge_drl_student.common.memory.samplers.truncated_geometric_sampler import (
+    TruncatedGeometricSampler,
+)
 
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -98,8 +101,17 @@ class DRLStudentNode(Node):
         # ============================================================
         self.run = self.declare_parameter("run", "cognitive").value
         self.task = self.declare_parameter("task", "navigation").value
+        self.sampling_strategy = self.declare_parameter(
+            "sampling_strategy", "truncated_geometric"
+        ).value
+        self.tg_alpha = self.declare_parameter("tg_alpha", 10.0).value
         self.is_real_robot = self.declare_parameter("is_real_robot", False).value
         self.project_name = self.declare_parameter("project_name", "drl_student").value
+
+        if self.sampling_strategy not in {"legacy", "truncated_geometric"}:
+            raise ValueError(
+                "sampling_strategy must be 'legacy' or 'truncated_geometric'"
+            )
         
         # Path for logs, models, and buffers
         self.log_path = os.path.join(CURRENT_DIR, "outputs/logs", self.project_name)
@@ -164,6 +176,10 @@ class DRLStudentNode(Node):
 
 
         self.run_type = ExperimentRunType[self.run.upper()]      # Convert to enum for better type readability
+        if self.run_type == ExperimentRunType.TRUNCATED_GEOMETRIC:
+            # This run mode is the paper sampler alone, with a solo replay
+            # buffer and no cognitive or teacher-action blending behavior.
+            self.sampling_strategy = "truncated_geometric"
         self.get_logger().info(f"🚀 Starting DRL Student Node with RUN={self.run_type}")
         cfg = task_config[self.task]
 
@@ -201,7 +217,11 @@ class DRLStudentNode(Node):
         # ============================================================
         # Replay Buffer
         # ============================================================
-        if self.run_type in {ExperimentRunType.RLM, ExperimentRunType.SHIELDING}:
+        if self.run_type in {
+            ExperimentRunType.RLM,
+            ExperimentRunType.SHIELDING,
+            ExperimentRunType.TRUNCATED_GEOMETRIC,
+        }:
             self.batch_size = 256
             buf_size = int(1e7)
             prefill_size = self.batch_size
@@ -213,6 +233,12 @@ class DRLStudentNode(Node):
                 name="Buffer",
                 device=self.device,
             )
+            if self.sampling_strategy == "truncated_geometric":
+                self.buffer.set_sampler(
+                    TruncatedGeometricSampler(
+                        self.buffer, alpha=self.tg_alpha, device=self.device
+                    )
+                )
             
         elif self.run_type in {ExperimentRunType.DUAL, ExperimentRunType.COGNITIVE}:
             
@@ -239,25 +265,45 @@ class DRLStudentNode(Node):
                     action_dim=self.act_dim,
                     device=self.device,
                 )
+                if self.sampling_strategy == "truncated_geometric":
+                    self.buffer.stu_buf.set_sampler(
+                        TruncatedGeometricSampler(
+                            self.buffer.stu_buf,
+                            alpha=self.tg_alpha,
+                            device=self.device,
+                        )
+                    )
+                    self.buffer.tea_buf.set_sampler(
+                        TruncatedGeometricSampler(
+                            self.buffer.tea_buf,
+                            alpha=self.tg_alpha,
+                            device=self.device,
+                        )
+                    )
                 
             else:
                 self.buffer = CognitiveReplayBuffer(
-                student_buf_size=stu_buf_size,
-                student_prefill_size=self.batch_size,
-                teacher_buf_size=tea_buf_size,
-                teacher_prefill_size=teacher_prefill_size,
-                stu_blending_weight=stu_blending_weight,
-                tea_blending_weight=tea_blending_weight,
-                obs_dim=self.obs_dim,
-                action_dim=self.act_dim,
-                adaptive_xi=True,
-                device=self.device,
-            )
+                    student_buf_size=stu_buf_size,
+                    student_prefill_size=self.batch_size,
+                    teacher_buf_size=tea_buf_size,
+                    teacher_prefill_size=teacher_prefill_size,
+                    stu_blending_weight=stu_blending_weight,
+                    tea_blending_weight=tea_blending_weight,
+                    obs_dim=self.obs_dim,
+                    action_dim=self.act_dim,
+                    adaptive_xi=True,
+                    device=self.device,
+                    sampling_strategy=self.sampling_strategy,
+                    tg_alpha=self.tg_alpha,
+                )
                 
         else:
             raise ValueError(f"Unsupported RUN type: {self.run_type}")
 
-        self.get_logger().info(f"✅ Replay buffer initialized for {self.run_type}")
+        self.get_logger().info(
+            f"✅ Replay buffer initialized for {self.run_type} "
+            f"(sampling_strategy={self.sampling_strategy}, tg_alpha={self.tg_alpha})"
+        )
 
         # ============================================================
         # Vision Processor

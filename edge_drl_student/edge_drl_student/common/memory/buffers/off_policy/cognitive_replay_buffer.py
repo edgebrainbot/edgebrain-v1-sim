@@ -29,6 +29,8 @@ class CognitiveReplayBuffer(DualReplayBuffer):
                  adaptive_xi: bool = True,
                  device: str = "cpu",
                  cognitive_per_weight: float = 0.0,
+                 sampling_strategy: str = "truncated_geometric",
+                 tg_alpha: float = 10.0,
                  ) -> None:
 
         super().__init__(
@@ -50,7 +52,9 @@ class CognitiveReplayBuffer(DualReplayBuffer):
             sm_weight=0.3,
             xi_candidates=xi_candidates,
             adaptive_xi=adaptive_xi,
-            device=device
+            device=device,
+            sampling_strategy=sampling_strategy,
+            tg_alpha=tg_alpha,
         )
         self.tea_cognitive_sampler = ACTRCognitiveSampler(
             replay_buf=self.tea_buf,
@@ -58,7 +62,9 @@ class CognitiveReplayBuffer(DualReplayBuffer):
             sm_weight=0.9,
             xi_candidates=xi_candidates,
             adaptive_xi=adaptive_xi,
-            device=device
+            device=device,
+            sampling_strategy=sampling_strategy,
+            tg_alpha=tg_alpha,
         )
         self.stu_per_sampler = PERSampler(self.stu_buf, device=device)
         self.tea_per_sampler = PERSampler(self.tea_buf, device=device)
@@ -66,6 +72,11 @@ class CognitiveReplayBuffer(DualReplayBuffer):
             raise ValueError("cognitive_per_weight must be between 0 and 1")
         self.cognitive_per_weight = cognitive_per_weight
         self._per_weights = None
+        if sampling_strategy not in {"legacy", "truncated_geometric"}:
+            raise ValueError(
+                "sampling_strategy must be 'legacy' or 'truncated_geometric'"
+            )
+        self.sampling_strategy = sampling_strategy
         
         self.stu_blending_weight = stu_blending_weight
         self.tea_blending_weight = tea_blending_weight
@@ -79,7 +90,8 @@ class CognitiveReplayBuffer(DualReplayBuffer):
             buf, sampler = self.tea_buf, self.tea_per_sampler
         else:
             raise RuntimeError(f"Unrecognized action mode: {action_mode}")
-        sampler.on_insert(buf.pointer, buf.size)
+        if self.sampling_strategy != "truncated_geometric":
+            sampler.on_insert(buf.pointer, buf.size)
         super().add_transition(transition, action_mode)
 
     def sample(self, batch_size: int) -> TransitionBatch:
@@ -143,26 +155,72 @@ class CognitiveReplayBuffer(DualReplayBuffer):
         self.stu_cognitive_sampler._last_indices = None
         self.tea_cognitive_sampler._last_indices = None
 
-        # Cognitive selection still determines action blending; its scores also
-        # contribute to the probability of each independent training draw.
-        if stu_batch_size > 0:
-            self.stu_cognitive_sampler.fetch(self.boundary_obs, min(stu_batch_size, self.stu_buf.size), self.stu_buf.size)
-        if tea_batch_size > 0:
-            self.tea_cognitive_sampler.fetch(self.boundary_obs, tea_batch_size, self.tea_buf.size)
-        def sample_mixed(cognitive_sampler, per_sampler, size, count):
+        # In legacy mode, ACT-R selection updates the blended action before PER
+        # draws the training batch. Truncated Geometric fetches do both at once.
+        if self.sampling_strategy == "legacy":
+            if stu_batch_size > 0:
+                self.stu_cognitive_sampler.fetch(
+                    self.boundary_obs,
+                    min(stu_batch_size, self.stu_buf.size),
+                    self.stu_buf.size,
+                )
+            if tea_batch_size > 0:
+                self.tea_cognitive_sampler.fetch(
+                    self.boundary_obs, tea_batch_size, self.tea_buf.size
+                )
+
+        def sample_mixed(
+            cognitive_sampler,
+            per_sampler,
+            size,
+            count,
+        ):
             if count == 0:
                 return None
+            if self.sampling_strategy == "truncated_geometric":
+                batch = cognitive_sampler.fetch(self.boundary_obs, count, size)
+                per_sampler.last_indices = None
+                per_sampler.last_weights = torch.ones(
+                    count, dtype=torch.float32, device=self.device
+                )
+                return batch
+
             per_probs = per_sampler.get_probabilities(size)
             mixed_probs = cognitive_sampler.mix_per_probabilities(
                 per_probs, self.cognitive_per_weight, per_sampler.eps
             )
-            return per_sampler.fetch(self.boundary_obs, count, size, mixed_probs)
+            return per_sampler.fetch(
+                self.boundary_obs, count, size, mixed_probs
+            )
 
-        stu_batch = sample_mixed(self.stu_cognitive_sampler, self.stu_per_sampler, self.stu_buf.size, stu_batch_size)
-        tea_batch = sample_mixed(self.tea_cognitive_sampler, self.tea_per_sampler, self.tea_buf.size, tea_batch_size)
+
+        stu_batch = sample_mixed(
+            self.stu_cognitive_sampler,
+            self.stu_per_sampler,
+            self.stu_buf.size,
+            stu_batch_size,
+        )
+        tea_batch = sample_mixed(
+            self.tea_cognitive_sampler,
+            self.tea_per_sampler,
+            self.tea_buf.size,
+            tea_batch_size,
+        )
         self.stu_per_sampler.last_indices = self.stu_per_sampler.last_indices if stu_batch_size else None
         self.tea_per_sampler.last_indices = self.tea_per_sampler.last_indices if tea_batch_size else None
-        self._per_weights = torch.cat([sampler.get_weights() for sampler, n in ((self.stu_per_sampler, stu_batch_size), (self.tea_per_sampler, tea_batch_size)) if n > 0])
+        if self.sampling_strategy == "truncated_geometric":
+            self._per_weights = torch.ones(
+                batch_size, dtype=torch.float32, device=self.device
+            )
+        else:
+            self._per_weights = torch.cat([
+                sampler.get_weights()
+                for sampler, n in (
+                    (self.stu_per_sampler, stu_batch_size),
+                    (self.tea_per_sampler, tea_batch_size),
+                )
+                if n > 0
+            ])
 
         print(f"stu_batch_size: {stu_batch_size}, tea_batch_size: {tea_batch_size}")
 
@@ -201,6 +259,8 @@ class CognitiveReplayBuffer(DualReplayBuffer):
     
     # added for per
     def update_critic_scores(self, critic_loss_per_sample):
+        if self.sampling_strategy == "truncated_geometric":
+            return
         critic_loss_per_sample = (
             critic_loss_per_sample.detach().reshape(-1)
         )

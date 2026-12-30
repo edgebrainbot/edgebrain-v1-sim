@@ -9,6 +9,7 @@ import os
 from datetime import datetime
 from launch import LaunchDescription
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from ament_index_python.packages import get_package_share_directory
@@ -37,7 +38,21 @@ def generate_launch_description():
     run_arg = DeclareLaunchArgument(
         "run",
         default_value="cognitive",
-        description="Runtime Learning type: cognitive, dual, rlm, shielding"
+        description=(
+            "Run mode: cognitive, dual, rlm, shielding, "
+            "or truncated_geometric"
+        )
+    )
+
+    sampling_strategy_arg = DeclareLaunchArgument(
+        "sampling_strategy",
+        default_value="truncated_geometric",
+        description="Replay sampler: legacy or truncated_geometric",
+    )
+    tg_alpha_arg = DeclareLaunchArgument(
+        "tg_alpha",
+        default_value="10.0",
+        description="Recency strength for truncated-geometric replay",
     )
     
     is_real_robot_arg = DeclareLaunchArgument(
@@ -47,6 +62,8 @@ def generate_launch_description():
     )
 
     run = LaunchConfiguration("run")
+    sampling_strategy = LaunchConfiguration("sampling_strategy")
+    tg_alpha = LaunchConfiguration("tg_alpha")
     task = LaunchConfiguration("task")
     is_real_robot = LaunchConfiguration("is_real_robot")
 
@@ -74,6 +91,8 @@ def generate_launch_description():
             {
                 "task": task,
                 "run": run,
+                "sampling_strategy": sampling_strategy,
+                "tg_alpha": ParameterValue(tg_alpha, value_type=float),
                 "project_name": project_name,
                 "is_real_robot": is_real_robot,
             },
@@ -82,6 +101,8 @@ def generate_launch_description():
 
     return LaunchDescription([
         run_arg,
+        sampling_strategy_arg,
+        tg_alpha_arg,
         task_arg,
         is_real_robot_arg,
         

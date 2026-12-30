@@ -19,6 +19,7 @@ class ExperimentRunType(enum.Enum):
     DUAL = 1
     RLM = 2
     SHIELDING = 3
+    TRUNCATED_GEOMETRIC = 4
     
     
 class DRLMode(enum.Enum):
